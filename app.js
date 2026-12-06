@@ -90,7 +90,9 @@ $('form')?.addEventListener('submit', async (event) => {
     if (!response.ok || !data.ok) throw new Error(data.error || 'Automation request failed');
 
     await wait(250);
-    eventItem('Rules-based qualification', `Score calculated: ${data.qualification.score}/100 using deterministic rules.`);
+    const points=data.qualification.factors;
+    const breakdown=points ? ` Budget +${points.budget}, timing +${points.timeline}, service +${points.service}, brief detail +${points.messageDetail}.` : '';
+    eventItem('Rules-based qualification', `Score: ${data.qualification.score}/100.${breakdown}`);
     await wait(250);
     eventItem('Smart routing', `Classified as ${data.qualification.tier}; assigned to ${data.routing.representative}.`);
 
@@ -106,7 +108,7 @@ $('form')?.addEventListener('submit', async (event) => {
       eventItem(label, `Status: ${statusLabel(integration)}${integration?.error ? ` — ${integration.error}` : ''}`, integration?.status === 'failed' ? 'failed' : 'complete');
     }
 
-    eventItem('Workflow completed', `Automation status: ${data.automation.status} · Workflow ID: ${data.workflowId}`);
+    eventItem('Submission saved', `Automation status: ${data.automation.status} · Workflow ID: ${data.workflowId}`);
 
     $('tier').textContent = `${data.qualification.tier.toUpperCase()} LEAD`;
     $('score').textContent = `${data.qualification.score} / 100`;
