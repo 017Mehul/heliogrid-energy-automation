@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { receiptFor } from "./_lib/replay-receipt.js";
 
 export const RATE_LIMIT_MAX_REQUESTS = 10;
 export const RATE_LIMIT_WINDOW_MINUTES = 15;
@@ -117,15 +118,15 @@ export async function persist(record, pending, pool) {
   await db.query(
     `with inserted as (
       insert into public.automation_leads
-        (workflow_id,source,mode,name,email,phone,service,budget,timeline,message,score,tier,routing,integrations,workflow_status,created_at)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16)
+        (workflow_id,source,mode,name,email,phone,service,budget,timeline,message,score,tier,routing,integrations,workflow_status,created_at,qualification_factors)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$18::jsonb)
       returning workflow_id
     )
     insert into public.automation_integration_outbox(workflow_id,provider)
       select inserted.workflow_id, pending.provider from inserted
       cross join unnest($17::text[]) as pending(provider)`,
     [record.workflowId,record.source,record.mode,l.name,l.email,l.phone||null,l.service,l.budget,l.timeline,l.message||null,
-     record.qualification.score,record.qualification.tier,JSON.stringify(record.routing),JSON.stringify(record.integrations),record.automation.status,record.createdAt,pending]
+     record.qualification.score,record.qualification.tier,JSON.stringify(record.routing),JSON.stringify(record.integrations),record.automation.status,record.createdAt,pending,JSON.stringify(record.qualification.factors)]
   );
 }
 
@@ -211,7 +212,7 @@ export function createHandler({save=persist, rateLimit=enforceRateLimit, env=pro
   record.automation={status:pending.length ? "queued" : demo ? "sandbox_completed" : "stored",configuredIntegrations:pending.length,successfulIntegrations:0};
   try{await save(record,pending)}
   catch(e){console.error("Lead persistence failed",e?.code||"unavailable");return reply(res,503,{ok:false,error:"Could not save this lead. No success was reported; please retry."})}
-  return reply(res,200,{ok:true,mode:record.mode,workflowId:record.workflowId,createdAt:record.createdAt,lead:l,qualification:record.qualification,routing:record.routing,integrations:record.integrations,automation:record.automation,followUp:{bookingReady:Boolean(env.BOOKING_URL),bookingUrl:env.BOOKING_URL||null}});
+  return reply(res,200,{ok:true,mode:record.mode,workflowId:record.workflowId,createdAt:record.createdAt,lead:l,qualification:record.qualification,routing:record.routing,integrations:record.integrations,automation:record.automation,replayReceipt:receiptFor(record.workflowId,env.WORKFLOW_RECEIPT_SECRET),followUp:{bookingReady:Boolean(env.BOOKING_URL),bookingUrl:env.BOOKING_URL||null}});
  };
 }
 export default createHandler();

@@ -40,4 +40,5 @@ jobs:
       - run: |
           psql "$HELIO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_create_automation_leads.sql
           psql "$HELIO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/002_create_integration_outbox.sql
+          psql "$HELIO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/003_add_qualification_factors.sql
           node --test tests/outbox-postgres.test.js

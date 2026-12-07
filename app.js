@@ -1,7 +1,13 @@
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let latest = null;
-let history = JSON.parse(localStorage.getItem('heliogrid-leads') || '[]');
+const historyKey='heliogrid-leads-anonymous';
+let history=[];
+try {
+  localStorage.removeItem('heliogrid-leads'); // Retire the old PII-bearing demo history.
+  const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');
+  if(Array.isArray(saved))history=saved;
+}catch{}
 
 const style = document.createElement('style');
 style.textContent = `
@@ -45,14 +51,14 @@ function renderHistory() {
   }
   const hot = history.filter((lead) => lead.tier === 'Hot').length;
   const avg = history.length ? Math.round(history.reduce((sum, lead) => sum + lead.score, 0) / history.length) : 0;
-  panel.innerHTML = `<div class="history-head"><b>Local test history</b><button class="history-clear" type="button" id="clear-history" ${history.length ? "" : "disabled"}>Clear browser history</button></div><div class="live-grid"><div class="live-stat"><strong>${history.length}</strong><span>Leads processed in this browser</span></div><div class="live-stat"><strong>${hot}</strong><span>Hot leads</span></div><div class="live-stat"><strong>${avg || '—'}</strong><span>Average score</span></div></div><div style="margin-top:16px"><b>Recent activity</b>${history.slice(-5).reverse().map((lead) => `<div class="history-row"><span>${escapeHtml(lead.name)}<br><small>${escapeHtml(lead.email)}</small></span><span>${lead.score}/100 · ${escapeHtml(lead.tier)}<br><small>${escapeHtml(lead.rep)}</small></span></div>`).join('') || '<p style="color:#718096;font-size:12px">No leads processed in this browser yet.</p>'}</div>`;
+  panel.innerHTML = `<div class="history-head"><b>Local test history</b><button class="history-clear" type="button" id="clear-history" ${history.length ? "" : "disabled"}>Clear browser history</button></div><div class="live-grid"><div class="live-stat"><strong>${history.length}</strong><span>Leads processed in this browser</span></div><div class="live-stat"><strong>${hot}</strong><span>Hot leads</span></div><div class="live-stat"><strong>${avg || '—'}</strong><span>Average score</span></div></div><div style="margin-top:16px"><b>Recent activity</b>${history.slice(-5).reverse().map((lead) => `<div class="history-row"><span>Workflow ${escapeHtml(String(lead.workflowId).slice(0,8))}<br><small>${escapeHtml(lead.at)}</small></span><span>${lead.score}/100 · ${escapeHtml(lead.tier)}<br><small>${escapeHtml(lead.rep)}</small></span></div>`).join('') || '<p style="color:#718096;font-size:12px">No leads processed in this browser yet.</p>'}</div>`;
 }
 
 renderHistory();
 $('live-panel')?.addEventListener('click', (event) => {
   if (event.target?.id !== 'clear-history') return;
   history = [];
-  localStorage.removeItem('heliogrid-leads');
+  try{localStorage.removeItem(historyKey)}catch{}
   renderHistory();
 });
 
@@ -75,6 +81,8 @@ $('form')?.addEventListener('submit', async (event) => {
   button.textContent = 'Saving test submission…';
   $('timeline').innerHTML = '';
   $('result').classList.remove('show');
+  latest=null;
+  if($('replay'))$('replay').hidden=true;
 
   const payload = { name: $('name').value.trim(), email: $('email').value.trim(), phone: $('phone')?.value.trim() || '', website: $('website')?.value.trim() || '', service: $('service').value, budget: $('budget').value, timeline: $('timeline-select').value, message: $('message').value.trim() };
 
@@ -118,9 +126,8 @@ $('form')?.addEventListener('submit', async (event) => {
     $('result').classList.add('show');
 
     latest = data;
+    if($('replay'))$('replay').hidden=!data.replayReceipt;
     history.push({
-      name: payload.name,
-      email: payload.email,
       score: data.qualification.score,
       tier: data.qualification.tier,
       rep: data.routing.representative,
@@ -128,7 +135,7 @@ $('form')?.addEventListener('submit', async (event) => {
       at: data.createdAt
     });
     history = history.slice(-25);
-    localStorage.setItem('heliogrid-leads', JSON.stringify(history));
+    try{localStorage.setItem(historyKey,JSON.stringify(history))}catch{}
     renderHistory();
 
     const book = $('book');
@@ -153,4 +160,35 @@ $('book')?.addEventListener('click', () => {
   window.open(latest.followUp.bookingUrl, '_blank', 'noopener,noreferrer');
   eventItem('Booking handoff', 'Opened the configured live booking calendar.');
   $('book').textContent = 'Booking calendar opened ✓';
+});
+
+const replay=document.createElement('button');
+replay.id='replay';
+replay.type='button';
+replay.className='history-clear';
+replay.textContent='Refresh redacted timeline';
+replay.hidden=true;
+$('book')?.after(replay);
+replay.addEventListener('click',async()=>{
+  const current=latest;
+  if(!current?.replayReceipt)return;
+  replay.disabled=true;
+  try {
+    const response=await fetch('/api/workflow-replay',{method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+current.replayReceipt},
+      body:JSON.stringify({workflowId:current.workflowId})});
+    const data=await response.json();
+    if(latest!==current)return;
+    if(!response.ok||!data.ok)throw new Error(data.error||'Workflow replay unavailable.');
+    $('timeline').replaceChildren();
+    const q=data.qualification;
+    eventItem('Saved qualification',`Score ${q.score}/100 · ${q.tier}. Budget +${q.factors.budget??'—'}, timing +${q.factors.timeline??'—'}, service +${q.factors.service??'—'}, brief detail +${q.factors.messageDetail??'—'}.`);
+    for(const [provider,status] of Object.entries(data.integrations)){
+      const state=status.status==='failed'?'failed':['queued','retry_scheduled'].includes(status.status)?'running':'complete';
+      eventItem(provider,statusLabel(status),state);
+    }
+    eventItem('Stored workflow',`${data.automation.status} · ${data.createdAt}`);
+    $('mode').textContent=`${data.mode.toUpperCase()} · ${data.automation.status}`;
+  } catch(error) {if(latest===current)eventItem('Could not refresh timeline',error.message,'failed');}
+  finally {replay.disabled=false;}
 });

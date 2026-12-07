@@ -20,6 +20,8 @@ test("PostgreSQL sandbox submission, durable live queue, contention and retry", 
     assert.equal((await db.query("select count(*)::int as n from public.automation_leads where workflow_id=$1",[sandboxId])).rows[0].n,1);
     assert.equal((await db.query("select count(*)::int as n from public.automation_integration_outbox where workflow_id=$1",[sandboxId])).rows[0].n,0);
 
+    const stored=await db.query("select qualification_factors from public.automation_leads where workflow_id=$1",[sandboxId]);
+    assert.equal(stored.rows[0].qualification_factors.service,16);
     const liveId=await submit({DEMO_MODE:"false",ENABLE_REAL_INTEGRATIONS:"true",AUTOMATION_WEBHOOK_URL:"not-called"});
     const contenders=await Promise.all([claim(db),claim(db)]);
     const taken=contenders.filter(Boolean);
