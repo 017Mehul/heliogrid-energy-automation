@@ -27,7 +27,7 @@ A public portfolio demo using HTML/CSS/JavaScript, a Vercel serverless API and R
 - The public API does not provide an endpoint to list or read other visitors' leads.
 
 ## Local checks
-Requires Node.js 20+ and dependencies installed with `npm install`.
+Requires Node.js 20+ and dependencies installed with `npm ci`.
 
 ```bash
 npm test
@@ -38,7 +38,7 @@ npm run smoke:production
 The production smoke test is read-only with respect to lead data. It intentionally does not submit a valid lead. A full valid submission should be performed manually when needed, then checked in the database without exposing visitor data.
 
 ## Database and operations notes
-- Render currently uses a free PostgreSQL instance with no high availability. Confirm the database expiration/retention details in Render and migrate or upgrade before the displayed free-instance expiry date (**15 November 2026**) if the demo must remain available.
+- Render currently uses a free PostgreSQL instance with no high availability. Confirm the current instance and its expiry date in Render before promoting a preview. Updating this repository does not renew or provision the database.
 - The database network allowlist currently permits all source IPs because Vercel serverless egress is not configured with a fixed IP in this setup. TLS and database credentials still apply, but this is broader than ideal; use static egress/private networking or a managed connection approach before handling real customer data.
 - Review backups/recovery options and test restoration before relying on this for business-critical leads.
 - External integrations are intentionally off by default. Only enable them after configuring dedicated test accounts and reviewing the real side effects.
