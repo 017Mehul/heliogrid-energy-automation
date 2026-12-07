@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 
-let poolPromise;
+import { getPool } from "./_lib/database.js";
 
 function reply(res, status, data) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -16,20 +16,6 @@ function authorized(req) {
   const supplied = Buffer.from(header.slice(7));
   const expected = Buffer.from(secret);
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
-}
-
-async function getPool() {
-  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
-  if (!poolPromise) {
-    poolPromise = import("pg").then(({ Pool }) => new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: process.env.PGSSLMODE === "disable" ? false : { rejectUnauthorized: false },
-      max: 1,
-      idleTimeoutMillis: 10000,
-      connectionTimeoutMillis: 5000
-    }));
-  }
-  return poolPromise;
 }
 
 export default async function handler(req, res) {
@@ -55,7 +41,7 @@ export default async function handler(req, res) {
       deletedRateLimitRows: limits.rowCount ?? 0
     });
   } catch (error) {
-    console.error("Demo retention job failed", error);
+    console.error("Demo retention job failed", error?.code || "unavailable");
     return reply(res, 503, { ok: false, error: "Retention cleanup failed; check server logs." });
   }
 }

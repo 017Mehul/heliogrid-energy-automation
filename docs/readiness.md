@@ -1,0 +1,10 @@
+# Staging release and operations gate
+
+1. Verify a backup/restore of the dedicated database and confirm data ownership and retention. Apply migrations 001–004 in order using the migration role; the HTTP runtime does not require privileges to create tables. A pre-existing rate-limit table is reused. Grant the runtime role only the required table/sequence permissions. Remote connections require validated TLS; supply the provider CA with `PGSSLROOTCERT_PEM` where necessary. Do not use production connections or live credentials in previews.
+2. Keep `DEMO_MODE=true`, `ENABLE_REAL_INTEGRATIONS=false` and `OUTBOX_WORKER_ENABLED=false` for staging acceptance. Configure a separate 32+ character `OPS_HEALTH_TOKEN` and test authenticated `GET /api/readiness`; unauthorized requests do not query the database. A successful response checks schema and reports aggregate queue counts without exposing lead data. If worker dispatch is active, a ready job older than 30 minutes marks the instance unready. Alert separately on terminal failures and expired leases.
+3. Verify the public form with a synthetic staging lead, sanitized replay and expired/invalid receipt, duplicate worker claims, transient retry, permanent failure and timeout. The branch CI covers disposable PostgreSQL and simulated providers, not your hosted database.
+4. Set a retention schedule and test deletion plus restore on staging. Confirm allowed destinations, provider secrets, alert ownership, backup schedule and an approved scheduler before obtaining authorization to enable live deliveries. Worker dispatch is a separate explicit environment gate; no scheduler has been added by this branch.
+
+## Rollback
+
+Disable `OUTBOX_WORKER_ENABLED` first to pause sends without losing accepted jobs. Roll back application code as needed without dropping shared tables or rows. A deploy rollback cannot recall external notifications already sent. Monitor oldest pending age and terminal failures before replaying jobs. Delivery is at least once; duplicate-tolerant recipients matter.

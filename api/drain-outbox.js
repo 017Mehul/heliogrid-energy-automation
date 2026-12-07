@@ -25,7 +25,7 @@ export async function claim(db) {
 }
 
 export async function settle(db, job, result) {
-  const state = result.ok ? "delivered" : job.attempts < maxAttempts ? "pending" : "failed";
+  const state = result.ok ? "delivered" : result.retryable !== false && job.attempts < maxAttempts ? "pending" : "failed";
   const status = result.ok ? result.status : state === "pending" ? "retry_scheduled" : "failed";
   const client = await db.connect();
   try {
@@ -74,7 +74,7 @@ export async function drainOne(db, { take=claim, finish=settle, send=external }=
     try{
       const response=await send(providers[job.provider],record,`heliogrid-${job.workflow_id}-${job.provider}`);
       if(deliveryStatuses.has(response?.status))result={ok:true,status:response.status};
-    }catch{/* Provider error details may contain lead data or credentials. */}
+    }catch(error){result={ok:false,retryable:error?.retryable!==false};}
   }
   return {status:await finish(db,job,result)};
 }
@@ -90,7 +90,7 @@ export function makeHandler({env=process.env,pool=getPool,drain=drainOne}={}) {
     res.setHeader("Cache-Control","no-store");
     if(req.method!=="POST")return res.status(405).json({ok:false});
     if(!isAuthorized(req,env.CRON_SECRET))return res.status(401).json({ok:false});
-    if(!integrationsAllowed(env))return res.status(200).json({ok:true,status:"disabled"});
+    if(!integrationsAllowed(env)||env.OUTBOX_WORKER_ENABLED!=="true")return res.status(200).json({ok:true,status:"disabled"});
     try{return res.status(200).json({ok:true,...await drain(await pool())});}
     catch(error){console.error("Outbox worker unavailable",error?.code||"unavailable");return res.status(503).json({ok:false});}
   };

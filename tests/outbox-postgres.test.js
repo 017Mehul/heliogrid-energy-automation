@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHandler, persist } from "../api/process-lead.js";
 import { claim, drainOne } from "../api/drain-outbox.js";
+import { databaseStatus } from "../api/readiness.js";
+import { ProviderResponseError } from "../api/process-lead.js";
 
 const url=process.env.HELIO_TEST_DATABASE_URL;
 const form={name:"CI fixture",email:"example@example.com",phone:"",service:"Websites",budget:"₹10k–₹25k",timeline:"Within 1 month",message:"Synthetic staging submission."};
@@ -10,6 +12,7 @@ test("PostgreSQL sandbox submission, durable live queue, contention and retry", 
   const { Pool }=await import("pg");
   const db=new Pool({connectionString:url});
   try{
+    assert.deepEqual(await databaseStatus(db),{schemaReady:true,queue:{ready:0,expiredLeases:0,failed:0,oldestReadySeconds:0}});
     const submit=async (env) => {
       const r=response();
       await createHandler({env:{DATABASE_URL:url,...env},rateLimit:async()=>({allowed:true}),save:(record,pending)=>persist(record,pending,db)})({method:"POST",headers:{},body:form},r);
@@ -23,6 +26,7 @@ test("PostgreSQL sandbox submission, durable live queue, contention and retry", 
     const stored=await db.query("select qualification_factors from public.automation_leads where workflow_id=$1",[sandboxId]);
     assert.equal(stored.rows[0].qualification_factors.service,16);
     const liveId=await submit({DEMO_MODE:"false",ENABLE_REAL_INTEGRATIONS:"true",AUTOMATION_WEBHOOK_URL:"not-called"});
+    assert.equal((await databaseStatus(db)).queue.ready,1);
     const contenders=await Promise.all([claim(db),claim(db)]);
     const taken=contenders.filter(Boolean);
     assert.equal(taken.length,1);
@@ -38,5 +42,9 @@ test("PostgreSQL sandbox submission, durable live queue, contention and retry", 
     }});
     assert.equal(retried.status,"sent");
     assert.equal((await db.query("select workflow_status from public.automation_leads where workflow_id=$1",[liveId])).rows[0].workflow_status,"completed");
+    await submit({DEMO_MODE:"false",ENABLE_REAL_INTEGRATIONS:"true",AUTOMATION_WEBHOOK_URL:"not-called"});
+    const terminal=await drainOne(db,{send:async()=>{throw new ProviderResponseError(403);}});
+    assert.equal(terminal.status,"failed");
+    assert.equal((await databaseStatus(db)).queue.failed,1);
   }finally{await db.end();}
 });

@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { receiptFor } from "./_lib/replay-receipt.js";
+import { getPool } from "./_lib/database.js";
+export { getPool };
 
 export const RATE_LIMIT_MAX_REQUESTS = 10;
 export const RATE_LIMIT_WINDOW_MINUTES = 15;
 const services = ["AI Videos","Websites","Apps","UI/UX"];
 const budgets = ["Under ₹10k","₹10k–₹25k","₹25k–₹50k","₹50k+"];
 const timelines = ["Just exploring","Within 1 month","Within 2 weeks","ASAP"];
-let poolPromise;
-let rateLimitTablePromise;
 
 export function integrationsAllowed(env = process.env) {
   return env.DEMO_MODE === "false" && env.ENABLE_REAL_INTEGRATIONS === "true";
@@ -33,23 +33,16 @@ export function score(l){
   const n=Math.min(99,b+t+sv+m);
   return {score:n,tier:n>=72?"Hot":n>=52?"Warm":"Nurture",method:"rules_v1",factors:{budget:b,timeline:t,service:sv,messageDetail:m}};
 }
+export class ProviderResponseError extends Error {
+  constructor(status){
+    super("Provider response not successful");
+    this.retryable=status===408||status===429||status>=500;
+  }
+}
 async function request(url,opts={},timeout=7000){
   const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeout);
   try{return await fetch(url,{...opts,signal:c.signal,redirect:"error"})}
   finally{clearTimeout(timer)}
-}
-export async function getPool(){
-  if(!process.env.DATABASE_URL)throw Error("DATABASE_URL is not configured");
-  if(!poolPromise){
-    poolPromise=import("pg").then(({Pool})=>new Pool({
-      connectionString:process.env.DATABASE_URL,
-      ssl:process.env.PGSSLMODE==="disable"?false:{rejectUnauthorized:false},
-      max:3,
-      idleTimeoutMillis:10000,
-      connectionTimeoutMillis:5000
-    }));
-  }
-  return poolPromise;
 }
 export function clientIpHash(headers = {}) {
   const direct = s(headers["x-real-ip"]);
@@ -62,20 +55,6 @@ async function enforceRateLimit(req) {
   const ipHash = clientIpHash(req.headers || {});
   if (!ipHash) throw new Error("Client IP is unavailable for rate limiting");
   const pool = await getPool();
-  if (!rateLimitTablePromise) {
-    rateLimitTablePromise = pool.query(`
-      CREATE TABLE IF NOT EXISTS public.automation_rate_limits (
-        ip_hash text PRIMARY KEY,
-        window_started_at timestamptz NOT NULL DEFAULT now(),
-        request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0),
-        updated_at timestamptz NOT NULL DEFAULT now()
-      )
-    `).catch((error) => {
-      rateLimitTablePromise = null;
-      throw error;
-    });
-  }
-  await rateLimitTablePromise;
   const result = await pool.query(`
     INSERT INTO public.automation_rate_limits (ip_hash, window_started_at, request_count, updated_at)
     VALUES ($1, now(), 1, now())
@@ -158,16 +137,16 @@ export async function external(name,record,deliveryKey){
     headers.Authorization="Bearer "+token;
     const parts=l.name.split(/\s+/);
     const search=await request("https://api.hubapi.com/crm/v3/objects/contacts/search",{method:"POST",headers,body:JSON.stringify({filterGroups:[{filters:[{propertyName:"email",operator:"EQ",value:l.email}]}],properties:["email"]})});
-    if(!search.ok)throw Error("HubSpot search HTTP "+search.status);
+    if(!search.ok)throw new ProviderResponseError(search.status);
     const found=(await search.json()).results?.[0];
     url=found?"https://api.hubapi.com/crm/v3/objects/contacts/"+encodeURIComponent(found.id):"https://api.hubapi.com/crm/v3/objects/contacts";
     body=JSON.stringify({properties:{email:l.email,firstname:parts.shift(),lastname:parts.join(" "),...(l.phone?{phone:l.phone}:{})}});
     const wr=await request(url,{method:found?"PATCH":"POST",headers,body});
-    if(!wr.ok)throw Error("HubSpot write HTTP "+wr.status);
+    if(!wr.ok)throw new ProviderResponseError(wr.status);
     return {status:found?"updated":"created"};
   }
   const resp=await request(url,{method:"POST",headers,body});
-  if(!resp.ok)throw Error(name+" HTTP "+resp.status);
+  if(!resp.ok)throw new ProviderResponseError(resp.status);
   return {status:"sent"};
 }
 
@@ -193,7 +172,7 @@ export function createHandler({save=persist, rateLimit=enforceRateLimit, env=pro
   let limit;
   try { limit = await rateLimit(req); }
   catch (e) {
-    console.error("Rate limiter unavailable", e);
+    console.error("Rate limiter unavailable", e?.code || "unavailable");
     return reply(res,503,{ok:false,error:"Submission protection is temporarily unavailable. Please retry shortly."});
   }
   res.setHeader("X-RateLimit-Limit", String(RATE_LIMIT_MAX_REQUESTS));
